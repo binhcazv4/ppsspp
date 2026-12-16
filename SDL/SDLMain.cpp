@@ -2225,6 +2225,9 @@ int main(int argc, char *argv[]) {
 	g_DesktopWidth = displayMode->w;
 	g_DesktopHeight = displayMode->h;
 	g_RefreshRate = displayMode->refresh_rate;
+	// SDL's offscreen display reports 0 Hz: frame pacing then sleeps forever
+	if (g_RefreshRate < 1.0f)
+		g_RefreshRate = 60.0f;
 	SDL_free(displayIDs);
 
 	// TODO: Should only call this if we actually intend to use OpenGL.
