@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "SDL3/SDL.h"
 #include "Common/Input/InputState.h"
 #include "Common/System/Display.h"
 #include "Common/System/NativeApp.h"
@@ -95,7 +96,14 @@ static void Run() {
 					InputKeyCode code = NKCODE_UNKNOWN;
 					switch (v.code) {
 					case KEY_BACK: code = NKCODE_BACK; break;          // pause menu / back
-					case KEY_HOMEPAGE: case KEY_HOME: code = NKCODE_ESCAPE; break;
+					case KEY_HOMEPAGE: case KEY_HOME:
+						// Home: leave PPSSPP and go back to the shell, as on a phone
+						if (v.value == 1) {
+							SDL_Event q{};
+							q.type = SDL_EVENT_QUIT;
+							SDL_PushEvent(&q);
+						}
+						continue;
 					case KEY_VOLUMEUP: code = NKCODE_VOLUME_UP; break;
 					case KEY_VOLUMEDOWN: code = NKCODE_VOLUME_DOWN; break;
 					default: break;
