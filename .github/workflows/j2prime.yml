@@ -14,20 +14,30 @@ jobs:
         run: |
           dpkg --add-architecture armhf
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build pkg-config python3 nasm \
+          apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build pkg-config python3 nasm ccache \
             crossbuild-essential-armhf libsdl3-dev:armhf libgles-dev:armhf libegl-dev:armhf \
             libsdl3-ttf-dev:armhf libfontconfig-dev:armhf libcurl4-openssl-dev:armhf libzstd-dev:armhf zlib1g-dev:armhf
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-armhf-${{ github.sha }}
+          restore-keys: ccache-armhf-
       - name: Configure
         run: |
           git config --global --add safe.directory '*'
-          cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-linux.cmake -DCMAKE_BUILD_TYPE=Release \
+          export CCACHE_DIR=$PWD/.ccache
+          cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-linux.cmake -DCMAKE_BUILD_TYPE=Release \
             -DUSING_HYBRIS=ON -DPPSSPP_NO_X11=ON -DVULKAN=OFF -DUSE_WAYLAND_WSI=OFF -DUSING_X11_VULKAN=OFF \
             -DUSE_DISCORD=OFF -DUNITTEST=OFF -DHEADLESS=OFF -DUSE_SYSTEM_LIBPNG=OFF
       - name: Build
-        run: cmake --build build --target PPSSPPSDL -j$(nproc)
+        run: |
+          export CCACHE_DIR=$PWD/.ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
+          cmake --build build --target PPSSPPSDL -j$(nproc)
+          ccache -s
       - name: Package
         run: |
           mkdir -p out/ppsspp
