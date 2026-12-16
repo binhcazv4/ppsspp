@@ -84,6 +84,106 @@ static bool EGL_OpenInit(std::string *errorMessage) {
 
 #ifdef USING_HYBRIS
 #include <dlfcn.h>
+#include <GLES2/gl2.h>
+extern GLuint g_defaultFBO;
+
+// J2_GL_ROTATE=90|270: PPSSPP draws into a landscape framebuffer and every
+// swap turns it onto the portrait panel (the hwcomposer can't rotate)
+static int g_rot = 0;
+static GLuint g_rotFbo, g_rotTex, g_rotDS, g_rotProg, g_rotBuf;
+static int g_panelW, g_panelH;
+
+static GLuint RotShader(GLenum type, const char *src) {
+	GLuint sh = glCreateShader(type);
+	glShaderSource(sh, 1, &src, nullptr);
+	glCompileShader(sh);
+	return sh;
+}
+
+static bool RotInit(int pw, int ph) {
+	const char *r = getenv("J2_GL_ROTATE");
+	g_rot = r ? atoi(r) : 0;
+	if (g_rot != 90 && g_rot != 270) { g_rot = 0; return false; }
+	g_panelW = pw; g_panelH = ph;
+	int w = ph, h = pw;
+	glGenTextures(1, &g_rotTex);
+	glBindTexture(GL_TEXTURE_2D, g_rotTex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenRenderbuffers(1, &g_rotDS);
+	glBindRenderbuffer(GL_RENDERBUFFER, g_rotDS);
+	glRenderbufferStorage(GL_RENDERBUFFER, 0x88F0 /* GL_DEPTH24_STENCIL8_OES */, w, h);
+	glGenFramebuffers(1, &g_rotFbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, g_rotFbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rotTex, 0);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_rotDS);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g_rotDS);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		g_rot = 0;
+		return false;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	g_rotProg = glCreateProgram();
+	glAttachShader(g_rotProg, RotShader(GL_VERTEX_SHADER,
+		"attribute vec4 p; varying vec2 t; void main() { t = p.zw; gl_Position = vec4(p.xy, 0.0, 1.0); }"));
+	glAttachShader(g_rotProg, RotShader(GL_FRAGMENT_SHADER,
+		"precision mediump float; varying vec2 t; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, t); }"));
+	glBindAttribLocation(g_rotProg, 0, "p");
+	glLinkProgram(g_rotProg);
+	// panel corners (strip: bottom-left, bottom-right, top-left, top-right) and
+	// the landscape texture spot each one shows
+	static const float q90[] = { -1, -1, 1, 0,   1, -1, 1, 1,   -1, 1, 0, 0,   1, 1, 0, 1 };
+	static const float q270[] = { -1, -1, 0, 1,   1, -1, 0, 0,   -1, 1, 1, 1,   1, 1, 1, 0 };
+	glGenBuffers(1, &g_rotBuf);
+	glBindBuffer(GL_ARRAY_BUFFER, g_rotBuf);
+	glBufferData(GL_ARRAY_BUFFER, sizeof q90, g_rot == 90 ? q90 : q270, GL_STATIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	g_defaultFBO = g_rotFbo;
+	return true;
+}
+
+static void RotPresent() {
+	GLint prog, tex, buf, active, vp[4];
+	glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+	glActiveTexture(GL_TEXTURE0);
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buf);
+	glGetIntegerv(GL_VIEWPORT, vp);
+	GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), blend = glIsEnabled(GL_BLEND), depth = glIsEnabled(GL_DEPTH_TEST),
+		stencil = glIsEnabled(GL_STENCIL_TEST), cull = glIsEnabled(GL_CULL_FACE);
+	GLboolean mask[4];
+	glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, g_panelW, g_panelH);
+	glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
+	glColorMask(1, 1, 1, 1);
+	glUseProgram(g_rotProg);
+	glBindTexture(GL_TEXTURE_2D, g_rotTex);
+	glBindBuffer(GL_ARRAY_BUFFER, g_rotBuf);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glDisableVertexAttribArray(0);
+
+	glBindBuffer(GL_ARRAY_BUFFER, buf);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glActiveTexture(active);
+	glUseProgram(prog);
+	glViewport(vp[0], vp[1], vp[2], vp[3]);
+	glColorMask(mask[0], mask[1], mask[2], mask[3]);
+	if (scissor) glEnable(GL_SCISSOR_TEST);
+	if (blend) glEnable(GL_BLEND);
+	if (depth) glEnable(GL_DEPTH_TEST);
+	if (stencil) glEnable(GL_STENCIL_TEST);
+	if (cull) glEnable(GL_CULL_FACE);
+	glBindFramebuffer(GL_FRAMEBUFFER, g_defaultFBO);
+}
 #endif
 
 static int8_t EGL_Open(SDL_Window *window, std::string *errorMessage) {
@@ -371,7 +471,12 @@ SDL_Window *CreateSDLGLWindowAndContext(int x, int y, int w, int h, int mode, in
 		EGLint sw = 0, sh = 0;
 		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_WIDTH, &sw);
 		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_HEIGHT, &sh);
-		if (sw > 0 && sh > 0) SDL_SetWindowSize(win, sw, sh);
+		if (sw > 0 && sh > 0) {
+			if (RotInit(sw, sh))
+				SDL_SetWindowSize(win, sh, sw);
+			else
+				SDL_SetWindowSize(win, sw, sh);
+		}
 		// a hidden window pauses the render thread (bPauseWhenMinimized)
 		SDL_ShowWindow(win);
 		*glContextOut = (SDL_GLContext)g_eglContext;
@@ -539,6 +644,10 @@ bool SDLGLGraphicsContext::InitSurface(WindowSystem winsys, void *data1, void *d
 	bool success = draw_->CreatePresets();
 	_assert_(success);
 	renderManager_->SetSwapFunction([&]() {
+#ifdef USING_HYBRIS
+		if (g_rot)
+			RotPresent();
+#endif
 #ifdef USING_EGL
 		if (useEGLSwap)
 			eglSwapBuffers(g_eglDisplay, g_eglSurface);

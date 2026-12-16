@@ -46,7 +46,8 @@ static void Run() {
 
 	// J2_HWC_ROTATE (libj2hwc): the picture is turned onto the portrait panel,
 	// so touches are turned back into the landscape window's coordinates
-	const char *rs = getenv("J2_HWC_ROTATE");
+	const char *rs = getenv("J2_GL_ROTATE");
+	if (!rs) rs = getenv("J2_HWC_ROTATE");
 	int rot = rs ? atoi(rs) : 0;
 	int panelW = 540, panelH = 960;
 	for (size_t i = 0; i < fds.size(); i++) {
