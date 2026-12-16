@@ -1,0 +1,41 @@
+# PPSSPP for the Galaxy J2 Prime: armv7 Linux, GLES through libhybris on an
+# Android hwcomposer window (USING_HYBRIS), touch read from evdev.
+name: j2prime-armhf
+on:
+  push:
+    branches: [j2prime-hybris]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Packages
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build pkg-config python3 nasm \
+            crossbuild-essential-armhf libsdl3-dev:armhf libgles-dev:armhf libegl-dev:armhf \
+            libfontconfig-dev:armhf libzstd-dev:armhf zlib1g-dev:armhf
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: |
+          git config --global --add safe.directory '*'
+          cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-linux.cmake -DCMAKE_BUILD_TYPE=Release \
+            -DUSING_HYBRIS=ON -DPPSSPP_NO_X11=ON -DVULKAN=OFF -DUSE_WAYLAND_WSI=OFF -DUSING_X11_VULKAN=OFF \
+            -DUSE_DISCORD=OFF -DUNITTEST=OFF -DHEADLESS=OFF -DUSE_SYSTEM_LIBPNG=OFF
+      - name: Build
+        run: cmake --build build --target PPSSPPSDL -j$(nproc)
+      - name: Package
+        run: |
+          mkdir -p out/ppsspp
+          cp build/PPSSPPSDL out/ppsspp/
+          arm-linux-gnueabihf-strip out/ppsspp/PPSSPPSDL
+          cp -r build/assets out/ppsspp/ 2>/dev/null || cp -r assets out/ppsspp/
+          tar -C out -czf ppsspp-j2prime-armhf.tar.gz ppsspp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppsspp-j2prime-armhf
+          path: ppsspp-j2prime-armhf.tar.gz

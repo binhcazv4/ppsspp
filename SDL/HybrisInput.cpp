@@ -1,0 +1,102 @@
+// Galaxy J2 Prime (libhybris): no window system, so touches and the keys
+// under the screen are read straight from evdev and handed to PPSSPP.
+#ifdef USING_HYBRIS
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <string.h>
+#include <unistd.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <thread>
+#include <vector>
+
+#include "Common/Input/InputState.h"
+#include "Common/System/Display.h"
+#include "Common/System/NativeApp.h"
+#include "Common/TimeUtil.h"
+
+static bool HasBit(const unsigned long *bits, int bit) {
+	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
+}
+
+static void Run() {
+	std::vector<pollfd> fds;
+	std::vector<bool> isTouch;
+	DIR *d = opendir("/dev/input");
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (strncmp(e->d_name, "event", 5)) continue;
+		std::string p = std::string("/dev/input/") + e->d_name;
+		int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
+		if (fd < 0) continue;
+		unsigned long abs[ABS_MAX / (8 * sizeof(long)) + 1] = {};
+		unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1] = {};
+		ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs);
+		ioctl(fd, EVIOCGBIT(EV_KEY, sizeof key), key);
+		bool touch = HasBit(abs, ABS_MT_POSITION_X);
+		bool keys = HasBit(key, KEY_BACK) || HasBit(key, KEY_HOMEPAGE) || HasBit(key, KEY_VOLUMEUP);
+		if (!touch && !keys) { close(fd); continue; }
+		fds.push_back({ fd, POLLIN, 0 });
+		isTouch.push_back(touch);
+	}
+	if (d) closedir(d);
+
+	const int MAXS = 10;
+	struct Slot { int id = -1, x = 0, y = 0; bool dirty = false, wasDown = false; } s[MAXS];
+	int slot = 0;
+	for (;;) {
+		if (poll(fds.data(), fds.size(), -1) <= 0) continue;
+		for (size_t i = 0; i < fds.size(); i++) {
+			if (!(fds[i].revents & POLLIN)) continue;
+			input_event ev[64];
+			int n = read(fds[i].fd, ev, sizeof ev);
+			for (int k = 0; k < n / (int)sizeof(input_event); k++) {
+				const input_event &v = ev[k];
+				if (isTouch[i]) {
+					if (v.type == EV_ABS) {
+						if (v.code == ABS_MT_SLOT) slot = v.value < MAXS ? v.value : MAXS - 1;
+						else if (v.code == ABS_MT_TRACKING_ID) { s[slot].id = v.value; s[slot].dirty = true; }
+						else if (v.code == ABS_MT_POSITION_X) { s[slot].x = v.value; s[slot].dirty = true; }
+						else if (v.code == ABS_MT_POSITION_Y) { s[slot].y = v.value; s[slot].dirty = true; }
+					} else if (v.type == EV_SYN && v.code == SYN_REPORT) {
+						for (int j = 0; j < MAXS; j++) {
+							if (!s[j].dirty) continue;
+							s[j].dirty = false;
+							TouchInput t{};
+							t.id = j;
+							t.x = s[j].x * g_display.dpi_scale_x;
+							t.y = s[j].y * g_display.dpi_scale_y;
+							t.timestamp = time_now_d();
+							bool down = s[j].id >= 0;
+							t.flags = down ? (s[j].wasDown ? TouchInputFlags::MOVE : TouchInputFlags::DOWN) : TouchInputFlags::UP;
+							if (!down && !s[j].wasDown) continue;
+							s[j].wasDown = down;
+							NativeTouch(t);
+						}
+					}
+				} else if (v.type == EV_KEY && v.value != 2) {
+					InputKeyCode code = NKCODE_UNKNOWN;
+					switch (v.code) {
+					case KEY_BACK: code = NKCODE_BACK; break;          // pause menu / back
+					case KEY_HOMEPAGE: case KEY_HOME: code = NKCODE_ESCAPE; break;
+					case KEY_VOLUMEUP: code = NKCODE_VOLUME_UP; break;
+					case KEY_VOLUMEDOWN: code = NKCODE_VOLUME_DOWN; break;
+					default: break;
+					}
+					if (code == NKCODE_UNKNOWN) continue;
+					KeyInput key{};
+					key.deviceId = DEVICE_ID_KEYBOARD;
+					key.keyCode = code;
+					key.flags = v.value ? KeyInputFlags::DOWN : KeyInputFlags::UP;
+					NativeKey(key);
+				}
+			}
+		}
+	}
+}
+
+void HybrisInput_Start() {
+	std::thread(Run).detach();
+}
+#endif

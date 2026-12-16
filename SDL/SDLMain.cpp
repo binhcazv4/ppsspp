@@ -2076,8 +2076,17 @@ void UpdateSDLCursor() {
 #ifdef _WIN32
 #undef main
 #endif
+#ifdef USING_HYBRIS
+void HybrisInput_Start();
+#endif
+
 int main(int argc, char *argv[]) {
 	TimeInit();
+#ifdef USING_HYBRIS
+	// hwcomposer owns the screen; SDL only runs headless
+	setenv("SDL_VIDEO_DRIVER", "offscreen", 0);
+	unsetenv("WAYLAND_DISPLAY");
+#endif
 
 	CommandLineOptions cmdLineOptions;
 	CommandLineParseResult parseResult = cmdLineOptions.Parse(argc, (const char **)argv);
@@ -2160,6 +2169,9 @@ int main(int argc, char *argv[]) {
 	NativeGetAppInfo(&app_name, &app_name_nice, &landscape, &version);
 
 	bool joystick_enabled = true;
+#ifdef USING_HYBRIS
+	HybrisInput_Start();
+#endif
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
 		fprintf(stderr, "Failed to initialize SDL with joystick support. Retrying without.\n");
 		joystick_enabled = false;

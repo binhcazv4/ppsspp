@@ -179,6 +179,13 @@ option(X86_64 "Set to ON if targeting an X86_64 processor" ${X86_64_DEVICE})
 option(USING_EGL "Set to ON if target environment uses EGL" ${USING_EGL})
 option(USING_FBDEV "Set to ON if target environment uses fbdev (eg. Pandora)" ${USING_FBDEV})
 option(USING_GLES2 "Set to ON if target device uses OpenGL ES 2.0" ${USING_GLES2})
+option(USING_HYBRIS "Set to ON for libhybris + Android hwcomposer (no window system, e.g. Galaxy J2 Prime)" OFF)
+if(USING_HYBRIS)
+	set(USING_EGL ON)
+	set(USING_GLES2 ON)
+	set(PPSSPP_NO_X11 ON)
+	add_compile_definitions(USING_HYBRIS)
+endif()
 option(USING_X11_VULKAN "Set to OFF if target environment doesn't use X11 for Vulkan" ON)
 option(PPSSPP_NO_X11 "Set to ON if target environment has no X11 headers (SDL/EGL)" OFF)
 option(USE_WAYLAND_WSI "Enable or disable Wayland WSI support for Vulkan" ON)
@@ -1048,6 +1055,7 @@ else()
 		SDL/SDLMain.cpp
 		SDL/SDLUtil.cpp
 		SDL/SDLGLGraphicsContext.cpp
+		SDL/HybrisInput.cpp
 	)
 	if(SDL_TTF_LIB_TARGET)
 		list(APPEND targetExtraLibs ${SDL_TTF_LIB_TARGET})

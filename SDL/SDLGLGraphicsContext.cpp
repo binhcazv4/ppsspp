@@ -82,8 +82,22 @@ static bool EGL_OpenInit(std::string *errorMessage) {
 	return true;
 }
 
+#ifdef USING_HYBRIS
+#include <dlfcn.h>
+#endif
+
 static int8_t EGL_Open(SDL_Window *window, std::string *errorMessage) {
-#if defined(USING_FBDEV)
+#if defined(USING_HYBRIS)
+	// Android hwcomposer window from libj2hwc (libhybris, Galaxy J2 Prime)
+	g_Display = (EGLNativeDisplayType)nullptr;
+	void *lib = dlopen("libj2hwc.so", RTLD_NOW | RTLD_GLOBAL);
+	void *(*hwcWindow)(void) = lib ? (void *(*)(void))dlsym(lib, "j2_hwc_window") : nullptr;
+	g_Window = hwcWindow ? (EGLNativeWindowType)hwcWindow() : (EGLNativeWindowType)nullptr;
+	if (!g_Window) {
+		if (errorMessage) *errorMessage += std::string("no hwcomposer window: ") + (lib ? "j2_hwc_window failed" : dlerror()) + "\n";
+		return 1;
+	}
+#elif defined(USING_FBDEV)
 	g_Display = (EGLNativeDisplayType)nullptr;
 	g_Window = (EGLNativeWindowType)nullptr;
 #elif defined(__APPLE__)
@@ -339,6 +353,29 @@ void EGL_Close() {
 #endif // USING_EGL
 
 SDL_Window *CreateSDLGLWindowAndContext(int x, int y, int w, int h, int mode, int forceGLVersion, SDL_GLContext *glContextOut, std::string *errorMessage) {
+#ifdef USING_HYBRIS
+	{
+		// No window system: SDL only gives a hidden window (offscreen driver)
+		// and events; EGL renders on the hwcomposer window.
+		SDL_Window *win = SDL_CreateWindow("PPSSPP", w, h, SDL_WINDOW_HIDDEN);
+		if (!win) {
+			if (errorMessage) *errorMessage += StringFromFormat("SDL_CreateWindow failed: %s\n", SDL_GetError());
+			return nullptr;
+		}
+		SetGLCoreContext(false);
+		if (EGL_Open(win, errorMessage) != 0 || EGL_Init(win, errorMessage) != 0) {
+			SDL_DestroyWindow(win);
+			return nullptr;
+		}
+		useEGLSwap = true;
+		EGLint sw = 0, sh = 0;
+		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_WIDTH, &sw);
+		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_HEIGHT, &sh);
+		if (sw > 0 && sh > 0) SDL_SetWindowSize(win, sw, sh);
+		*glContextOut = (SDL_GLContext)g_eglContext;
+		return win;
+	}
+#endif
 	// We start hidden because we have to try several windows.
 	// On Mac, full screen animates so each attempt is slow.
 	mode |= SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN;
@@ -511,7 +548,11 @@ bool SDLGLGraphicsContext::InitSurface(WindowSystem winsys, void *data1, void *d
 	});
 	renderManager_->SetSwapIntervalFunction([&](int interval) {
 		INFO_LOG(Log::G3D, "SDL SwapInterval: %d", interval);
+#ifdef USING_HYBRIS
+		eglSwapInterval(g_eglDisplay, interval);
+#else
 		SDL_GL_SetSwapInterval(interval);
+#endif
 	});
 
 	window_ = window;
@@ -532,7 +573,9 @@ void SDLGLGraphicsContext::ShutdownAPI() {
 #ifdef USING_EGL
 	EGL_Close();
 #endif
+#ifndef USING_HYBRIS
 	SDL_GL_DestroyContext(glContext_);
+#endif
 	glContext_ = nullptr;
 	window_ = nullptr;
 }
