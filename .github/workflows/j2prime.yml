@@ -16,7 +16,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build pkg-config python3 nasm \
             crossbuild-essential-armhf libsdl3-dev:armhf libgles-dev:armhf libegl-dev:armhf \
-            libfontconfig-dev:armhf libzstd-dev:armhf zlib1g-dev:armhf
+            libsdl3-ttf-dev:armhf libfontconfig-dev:armhf libcurl4-openssl-dev:armhf libzstd-dev:armhf zlib1g-dev:armhf
       - uses: actions/checkout@v4
         with:
           submodules: recursive
