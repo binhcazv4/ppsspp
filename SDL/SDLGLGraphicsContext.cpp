@@ -372,6 +372,8 @@ SDL_Window *CreateSDLGLWindowAndContext(int x, int y, int w, int h, int mode, in
 		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_WIDTH, &sw);
 		eglQuerySurface(g_eglDisplay, g_eglSurface, EGL_HEIGHT, &sh);
 		if (sw > 0 && sh > 0) SDL_SetWindowSize(win, sw, sh);
+		// a hidden window pauses the render thread (bPauseWhenMinimized)
+		SDL_ShowWindow(win);
 		*glContextOut = (SDL_GLContext)g_eglContext;
 		return win;
 	}
