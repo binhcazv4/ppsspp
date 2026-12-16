@@ -2,6 +2,7 @@
 // under the screen are read straight from evdev and handed to PPSSPP.
 #ifdef USING_HYBRIS
 #include <dirent.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
@@ -42,6 +43,18 @@ static void Run() {
 	}
 	if (d) closedir(d);
 
+	// J2_HWC_ROTATE (libj2hwc): the picture is turned onto the portrait panel,
+	// so touches are turned back into the landscape window's coordinates
+	const char *rs = getenv("J2_HWC_ROTATE");
+	int rot = rs ? atoi(rs) : 0;
+	int panelW = 540, panelH = 960;
+	for (size_t i = 0; i < fds.size(); i++) {
+		if (!isTouch[i]) continue;
+		input_absinfo ax{}, ay{};
+		if (ioctl(fds[i].fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0) panelW = ax.maximum + 1;
+		if (ioctl(fds[i].fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > 0) panelH = ay.maximum + 1;
+	}
+
 	const int MAXS = 10;
 	struct Slot { int id = -1, x = 0, y = 0; bool dirty = false, wasDown = false; } s[MAXS];
 	int slot = 0;
@@ -65,8 +78,11 @@ static void Run() {
 							s[j].dirty = false;
 							TouchInput t{};
 							t.id = j;
-							t.x = s[j].x * g_display.dpi_scale_x;
-							t.y = s[j].y * g_display.dpi_scale_y;
+							int px = s[j].x, py = s[j].y, wx = px, wy = py;
+							if (rot == 90) { wx = py; wy = panelW - 1 - px; }
+							else if (rot == 270) { wx = panelH - 1 - py; wy = px; }
+							t.x = wx * g_display.dpi_scale_x;
+							t.y = wy * g_display.dpi_scale_y;
 							t.timestamp = time_now_d();
 							bool down = s[j].id >= 0;
 							t.flags = down ? (s[j].wasDown ? TouchInputFlags::MOVE : TouchInputFlags::DOWN) : TouchInputFlags::UP;
